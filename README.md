@@ -125,8 +125,8 @@ cmake --build cmake-build-licensed --config Release --parallel
 Use the architecture or generator options above for the target platform. Setting the
 `STAG_ACTIVATION_URL` GitHub repository variable opts the workflow into licensed
 artifacts, built for `sandbox` unless the optional `STAG_LICENSE_ENVIRONMENT` variable
-says otherwise. Both are public configuration, not credentials. Use separately
-configured, gated release builds for production customer downloads.
+says otherwise. Both are public configuration, not credentials. Production customer
+downloads come only from the release procedure below.
 
 Copy the key from **My tools**, open **License…**, and activate online once. The
 plug-in posts to `<STAG_ACTIVATION_URL>/activate` and stores the result in
@@ -137,6 +137,41 @@ operating systems. Activated builds reopen offline indefinitely. If an activatio
 times out or is still pending, retrying reuses the same attempt and never takes a second
 slot. Deactivate online to reclaim a slot. Already activated offline installations
 cannot see a refund or a remote reset.
+
+## Release
+
+Version 1.0.0 ships production-licensed builds (`STAG_LICENSING_ENABLED=ON`,
+environment `production`, activation base `https://stag-audio.com/api/v1/activation`).
+None of these values is a secret, and no Polar IDs are compiled in.
+
+macOS universal (AU, VST3, Standalone) is built on a release Mac with a
+`Developer ID Application` identity in the keychain and a notarytool keychain profile
+(`xcrun notarytool store-credentials stag-notary`):
+
+```sh
+scripts/release-macos.sh dist/release
+```
+
+The script refuses to run when the identity or notary profile is missing. It
+configures a fresh `cmake-build-release-macos/` (Release, `arm64;x86_64`, macOS 11.0),
+signs each bundle inner-first with hardened runtime and a secure timestamp (the
+Standalone gets `scripts/Standalone.entitlements` for audio input), verifies the
+signatures and both architectures, notarizes, staples every bundle, re-zips with `ditto`
+and re-checks the extracted archive (`codesign --verify --strict`, `stapler validate`,
+`spctl -a -t exec` for the app). It writes `Stag-Motion-Bands-1.0.0-Mac.zip` and
+`Stag-Motion-Bands-1.0.0-Mac.json`, a website manifest entry with bytes and SHA-256.
+Overrides: `STAG_SIGN_IDENTITY` (name or SHA-1) and `STAG_NOTARY_PROFILE`.
+
+Windows x64 and Linux x64 (VST3, Standalone) come from the manually triggered
+**Release (production)** workflow (`.github/workflows/release.yml`). Each job builds
+and tests a production-licensed Release and uploads an artifact containing
+`Stag-Motion-Bands-1.0.0-Windows-x64.zip` or `Stag-Motion-Bands-1.0.0-Linux-x64.zip` plus
+its manifest entry JSON. GitHub wraps artifacts in its own ZIP; upload the inner
+`.zip`, whose bytes and SHA-256 match the JSON. The Linux ZIP stores POSIX permissions,
+so `unzip` keeps the standalone executable bit. Windows and Linux builds are unsigned.
+
+Add the JSON entries to the website's `releases/production.json` and upload the ZIPs
+with the website's `scripts/upload-releases.mjs <dir> motion-bands`.
 
 ## Test
 

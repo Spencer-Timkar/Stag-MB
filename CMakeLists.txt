@@ -8,7 +8,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum supported macOS ver
 # Applies to every target created below (policy CMP0091 is NEW from CMake 3.15).
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(StagMotionBands VERSION 0.7.0 LANGUAGES C CXX)
+project(StagMotionBands VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -58,6 +58,8 @@ juce_add_plugin(StagMotionBands
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     NEEDS_CURL ${STAG_LICENSING_ENABLED}
     COPY_PLUGIN_AFTER_BUILD FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Stag Motion Bands processes audio from your input device."
 )
 
 juce_generate_juce_header(StagMotionBands)

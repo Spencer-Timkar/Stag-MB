@@ -4,6 +4,7 @@
 # CMake and generated build output
 build/
 cmake-build-*/
+dist/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake

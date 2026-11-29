@@ -1,0 +1,159 @@
+name: Release (production)
+
+# Manually builds the production-licensed Windows x64 and Linux x64 release ZIPs plus
+# their manifest fragments. The activation URL and environment are public; no secrets
+# are used. macOS releases are built, signed and notarized locally with
+# scripts/release-macos.sh.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  STAG_ACTIVATION_URL: https://stag-audio.com/api/v1/activation
+
+jobs:
+  release:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            cmake_platform: x64
+            platform: windows-x64
+            suffix: Windows-x64
+            label: Windows
+          - name: Linux x64
+            os: ubuntu-24.04
+            cmake_platform: ""
+            platform: linux-x64
+            suffix: Linux-x64
+            label: Linux
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev \
+            libxinerama-dev libxrandr-dev libxrender-dev libxi-dev \
+            libgl1-mesa-dev libcurl4-openssl-dev xvfb xauth
+
+      - name: Read version
+        run: |
+          version=$(sed -nE 's/^project\([A-Za-z]+ VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+          test -n "$version"
+          echo "STAG_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Configure production build
+        env:
+          CMAKE_PLATFORM: ${{ matrix.cmake_platform }}
+        run: |
+          args=(-S . -B build-release -DCMAKE_BUILD_TYPE=Release
+            -DSTAG_LICENSING_ENABLED=ON -DSTAG_LICENSE_ENVIRONMENT=production
+            "-DSTAG_ACTIVATION_URL=$STAG_ACTIVATION_URL")
+          if [ -n "$CMAKE_PLATFORM" ]; then
+            args+=(-A "$CMAKE_PLATFORM")
+          fi
+          cmake "${args[@]}"
+
+      - name: Build
+        run: >
+          cmake --build build-release --config Release --parallel
+          --target StagMotionBands_VST3 StagMotionBands_Standalone StagMotionBandsTests StagMotionBandsLicenseTests
+
+      - name: Test
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build-release -C Release --output-on-failure
+          else
+            ctest --test-dir build-release -C Release --output-on-failure
+          fi
+
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          SUFFIX: ${{ matrix.suffix }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          name="Stag-Motion-Bands-$STAG_VERSION-$SUFFIX"
+          release=build-release/StagMotionBands_artefacts/Release
+          mkdir -p "package/$name" dist
+          cp -R "$release/VST3/Stag Motion Bands.vst3" "package/$name/"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "$release/Standalone/Stag Motion Bands.exe" "package/$name/"
+            vst3_folder='C:\Program Files\Common Files\VST3'
+            standalone='"Stag Motion Bands.exe"'
+          else
+            cp "$release/Standalone/Stag Motion Bands" "package/$name/"
+            vst3_folder='~/.vst3'
+            standalone='"Stag Motion Bands" (keep its executable permission)'
+          fi
+          cp packaging/THIRD-PARTY-NOTICES.txt "package/$name/"
+          cat > "package/$name/README.txt" <<EOF
+          Stag Motion Bands $STAG_VERSION for $LABEL x64. Unsigned build.
+
+          VST3: copy "Stag Motion Bands.vst3" to the folder $vst3_folder
+          Standalone: $standalone (optional)
+
+          Restart or rescan your DAW, open the plug-in, choose License... and paste the license
+          key from My tools on https://stag-audio.com. A key activates up to three computers and
+          works offline after activation.
+          EOF
+          python=$(command -v python3 || command -v python)
+          "$python" - "$name" <<'EOF'
+          import hashlib, json, os, pathlib, sys, zipfile
+          name = sys.argv[1]
+          root = pathlib.Path("package")
+          archive = pathlib.Path("dist") / f"{name}.zip"
+          # ZipFile.write stores the POSIX mode bits, so executables keep +x when
+          # extracted with unzip on Linux.
+          with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted((root / name).rglob("*")):
+                  z.write(f, f.relative_to(root))
+          data = archive.read_bytes()
+          sha = hashlib.sha256(data).hexdigest()
+          version = os.environ["STAG_VERSION"]
+          platform = os.environ["PLATFORM"]
+          entry = {
+              "id": f"motion-bands-{version}-{platform}",
+              "product": "motion-bands",
+              "version": version,
+              "platform": platform,
+              "label": os.environ["LABEL"],
+              "architecture": "x64",
+              "formats": "VST3 \u00b7 Standalone",
+              "filename": archive.name,
+              "bytes": len(data),
+              "sha256": sha,
+              "objectPath": f"motion-bands/{version}/{platform}/{sha}/{archive.name}",
+              "signing": "Unsigned",
+          }
+          pathlib.Path("dist", f"{name}.json").write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(json.dumps(entry, indent=2, ensure_ascii=False))
+          EOF
+
+      - name: Upload release
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stag-Motion-Bands-${{ env.STAG_VERSION }}-${{ matrix.suffix }}-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
